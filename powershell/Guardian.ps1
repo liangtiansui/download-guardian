@@ -57,6 +57,9 @@ if (-not $SelfTest -and (Test-Path -LiteralPath $file)) {
 $runKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $exe=if ($PSVersionTable.PSVersion.Major -ge 7) { Join-Path $PSHOME 'pwsh.exe' } else { Join-Path $PSHOME 'powershell.exe' }
 $runCmd='"{0}" -NoLogo -NoProfile -STA -WindowStyle Hidden -File "{1}" -Background' -f $exe,$PSCommandPath
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'FILES.sha256')) {
+    $runCmd='"{0}" /d /s /c ""{1}" --background"' -f (Join-Path $env:SystemRoot 'System32\cmd.exe'),(Join-Path $PSScriptRoot 'Start.cmd')
+}
 function Get-LiteStartup {
     (Get-ItemProperty -LiteralPath $runKey -Name DownloadGuardianLite -ErrorAction SilentlyContinue).DownloadGuardianLite
 }

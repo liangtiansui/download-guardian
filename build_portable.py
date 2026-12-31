@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -50,19 +52,122 @@ EXTENSIONS = (
 PKGS = {"collections", "ctypes", "encodings", "importlib", "json", "logging", "re", "tkinter", "urllib"}
 TCL_DATA = {"", ".tcl", ".terms", ".msg", ".enc", ".gif", ".eps", ".png", ".xbm", ".ppm"}
 
+# Exact CPython 3.12.10 x64 tree from the verified v0.1.0 release, including
+# the stdlib archive and Tcl/Tk scripts. Review upstream changes before repinning.
+RUNTIME_SHA256 = "a5dc9d27d8baf601804502c631ad05f8d73bfccb2f037f7bc3b1b8136dff9412"
+APP_SOURCES = {**{f"app/{n}": n for n in APP_FILES}, "Start.cmd": "Start.cmd", "README.md": "README.md"}
+PE_NAMES = {n for n in BASE_FILES if n.endswith((".dll", ".exe"))} | {f"DLLs/{n}" for n in EXTENSIONS}
+
+
+def _checked(path, *, directory=False):
+    """Reject indirection, including Windows junctions and hard-linked inputs."""
+    info = path.lstat()
+    expected = (
+        stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    )
+    if (
+        not expected
+        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        or path.resolve(strict=True) != path.absolute()
+    ):
+        raise ValueError(f"Unsafe build input: {path.name}")
+    return path
+
+
+def _walk(folder, excluded=()):
+    """Check every directory before recursing, and propagate enumeration errors."""
+    _checked(folder, directory=True)
+    for path in sorted(folder.iterdir()):
+        if path.name in excluded:
+            continue
+        if stat.S_ISDIR(path.lstat().st_mode):
+            yield from _walk(path, excluded)
+        else:
+            yield _checked(path)
+
+
+def _check_runtime(files):
+    digest = hashlib.sha256()
+    for name, path in sorted(files.items()):
+        digest.update(name.encode("utf8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    if digest.hexdigest() != RUNTIME_SHA256:
+        raise ValueError("Unrecognized Python runtime contents; review the original distribution")
+
+
+def _check_signatures(files):
+    """Require valid Windows trust and the expected organization for every native file."""
+    native = {n for n in files if n.lower().endswith((".exe", ".pyd", ".dll"))}
+    if native != PE_NAMES:
+        raise ValueError("Unexpected or missing native runtime files")
+    paths = {name: str(files[name]) for name in sorted(native)}
+    ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    probe = r"""
+    $ErrorActionPreference = 'Stop'
+    Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1"
+    $paths = ConvertFrom-Json -InputObject $env:DG_CHECK_PATHS
+    foreach ($p in $paths.PSObject.Properties) {
+        $sig = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $p.Value
+        $org = if ($p.Name -in 'vcruntime140.dll','vcruntime140_1.dll') {
+            'Microsoft Corporation'
+        } else { 'Python Software Foundation' }
+        if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate -or
+            ($sig.SignerCertificate.Subject -split ',\s*') -notcontains "O=$org") {
+            throw "Invalid or unexpected runtime publisher: $($p.Name)"
+        }
+        $p.Name
+    }
+    """
+    result = subprocess.run(
+        [str(ps), "-NoProfile", "-NonInteractive", "-Command", probe],
+        cwd=ps.parent,
+        check=True,
+        timeout=120,
+        stdout=subprocess.PIPE,
+        env={
+            **{k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"},
+            "DG_CHECK_PATHS": json.dumps(paths),
+        },
+    )
+    if result.stdout.decode("ascii").splitlines() != list(paths):
+        raise ValueError("Incomplete Authenticode verification")
+
+
+def _verify_tree(folder):
+    files = sorted(_walk(folder))
+    app = {}
+    runtime = {}
+    for path in files:
+        relative = path.relative_to(folder).as_posix()
+        if relative.startswith("runtime/"):
+            runtime[relative.removeprefix("runtime/")] = path
+        else:
+            app[relative] = path
+    if app.keys() != APP_SOURCES.keys():
+        raise ValueError("Unexpected or missing application files")
+    for name, source in APP_SOURCES.items():
+        if name == "Start.cmd":
+            continue  # release.py generates the trusted launcher for this version.
+        if app[name].read_bytes() != _checked(ROOT / source).read_bytes():
+            raise ValueError(f"Application file changed in staging: {name}")
+    _check_runtime(runtime)
+    return files, runtime
+
 
 def stdlib(lib, destination):
     """Only stock stdlib modules. Exclude site-packages, local customization and bytecode."""
-    with zipfile.ZipFile(destination, "w") as archive:
+    _checked(lib, directory=True)
+    with zipfile.ZipFile(destination, "x") as archive:
         for path in sorted(lib.glob("*.py")):
             if path.stem in sys.stdlib_module_names:
                 archive.writestr(
-                    zipfile.ZipInfo(path.name), path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED
+                    zipfile.ZipInfo(path.name),
+                    _checked(path).read_bytes(),
+                    compress_type=zipfile.ZIP_DEFLATED,
                 )
         for name in sorted(PKGS):
-            for path in sorted((lib / name).rglob("*.py")):
+            for path in sorted(_walk(lib / name, {"test", "tests", "__pycache__"})):
                 rel = path.relative_to(lib)
-                if not {"test", "tests", "__pycache__"}.intersection(rel.parts):
+                if path.suffix == ".py":
                     archive.writestr(
                         zipfile.ZipInfo(rel.as_posix()),
                         path.read_bytes(),
@@ -71,21 +176,19 @@ def stdlib(lib, destination):
 
 
 def copy_runtime(base, target):
+    _checked(base, directory=True)
+    _checked(target.parent, directory=True)
+    target.mkdir(exist_ok=False)
     dll = target / "DLLs"
-    dll.mkdir(parents=True)
+    dll.mkdir()
     for name in BASE_FILES:
-        shutil.copyfile(base / name, target / name)
+        shutil.copyfile(_checked(base / name), target / name)
     for name in EXTENSIONS:
-        shutil.copyfile(base / "DLLs" / name, dll / name)
+        shutil.copyfile(_checked(base / "DLLs" / name), dll / name)
     for piece in ("tcl8.6", "tk8.6"):
-        for path in sorted((base / "tcl" / piece).rglob("*")):
+        for path in _walk(base / "tcl" / piece, {"demos"}):
             rel = path.relative_to(base)
-            if (
-                path.is_file()
-                and path.suffix in TCL_DATA
-                and "demos" not in rel.parts
-                and not path.is_symlink()
-            ):
+            if path.suffix in TCL_DATA:
                 dest = target / rel
                 dest.parent.mkdir(exist_ok=True, parents=True)
                 shutil.copyfile(path, dest)
@@ -95,18 +198,8 @@ def copy_runtime(base, target):
 
 def validate(folder):
     runtime = folder / "runtime"
-    signed = (runtime / "pythonw.exe", runtime / "python312.dll", runtime / "DLLs/_tkinter.pyd")
-    ps = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    probe = "foreach ($p in ($env:DG_CHECK_PATHS -split ';')) { if ((Get-AuthenticodeSignature -LiteralPath $p).Status -ne 'Valid') { throw 'Invalid runtime signature' } }"
-    subprocess.run(
-        [str(ps), "-NoProfile", "-NonInteractive", "-Command", probe],
-        check=True,
-        env={
-            **{k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"},
-            "DG_CHECK_PATHS": ";".join(map(str, signed)),
-        },
-    )
-    files = sorted(p for p in folder.rglob("*") if p.is_file())
+    files, payload = _verify_tree(folder)
+    _check_signatures(payload)
     needles = {
         s.encode(enc)
         for p in (ROOT, Path.home(), Path(sys.base_prefix))
@@ -138,7 +231,8 @@ def validate(folder):
         timeout=30,
         env=env,
     )
-    return files
+    # Detect changes made while the smoke test ran, before packaging.
+    return _verify_tree(folder)[0]
 
 
 def main():

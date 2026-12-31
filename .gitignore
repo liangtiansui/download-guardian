@@ -32,3 +32,9 @@ backup*/
 Thumbs.db
 lite.json
 .ruff_cache/
+*.pfx
+*.p12
+*.key
+*.pem
+*.pvk
+*.sig

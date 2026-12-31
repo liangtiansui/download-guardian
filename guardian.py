@@ -11,7 +11,7 @@ import winreg
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 NAME = "Download Guardian"
 DATA = Path(os.environ["LOCALAPPDATA"]) / "DownloadGuardian"
 PREFS = DATA / "settings.json"
@@ -49,6 +49,12 @@ class Options:
 
 def startup_command():
     exe = Path(sys.executable)
+    # Installed editions must pass the same signed inventory check at login.
+    app = Path(__file__).resolve().parent
+    if app.name.lower() == "app" and not getattr(sys, "frozen", False):
+        shell = Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
+        launcher = app.parent / "Start.cmd"
+        return f'"{shell}" /d /s /c ""{launcher}" --background"'
     args = [str(exe)]
     if not getattr(sys, "frozen", False):
         args = [str(exe.with_name("pythonw.exe")), str(Path(__file__).with_name("steam_guard.pyw"))]

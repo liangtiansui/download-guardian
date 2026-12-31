@@ -1,0 +1,11 @@
+﻿$exe=$root+'\runtime\pythonw.exe';
+$entry=$root+'\app\steam_guard.pyw';
+$env:PATH=$env:SystemRoot+'\System32';
+$env:TCL_LIBRARY=$root+'\runtime\tcl\tcl8.6';
+$env:TK_LIBRARY=$root+'\runtime\tcl\tk8.6';
+$env:TCLLIBPATH=$null;
+$env:PYTHONHOME=$null;
+$env:PYTHONPATH=$null;
+$arg='-B '+[char]34+$entry+[char]34;
+if($env:DG_MODE -eq 'background'){$arg+=' --background'};
+if($env:DG_MODE -eq 'test'){$arg+=' --self-test'};
