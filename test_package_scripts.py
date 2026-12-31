@@ -44,9 +44,21 @@ class ScriptPackagingTests(TestCase):
                 "tray.py",
                 "Start.cmd",
                 "README.md",
+                "README.en.md",
+                "BUILDING.md",
+                "BUILDING.en.md",
                 "guard.ico",
             },
-            pkg.POWERSHELL: {"Engine.ps1", "Guardian.ps1", "Start.cmd", "README.md", "guard.ico"},
+            pkg.POWERSHELL: {
+                "Engine.ps1",
+                "Guardian.ps1",
+                "Start.cmd",
+                "README.md",
+                "README.en.md",
+                "BUILDING.md",
+                "BUILDING.en.md",
+                "guard.ico",
+            },
         }
         paths = pkg.package(self.root)
         self.assertEqual(len(paths), 4)

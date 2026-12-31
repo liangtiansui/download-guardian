@@ -15,7 +15,7 @@ import zipfile
 import build_portable as portable
 from build_windows import ROOT, DIST, make_zip
 from guardian import VERSION
-from package_scripts import POWERSHELL, SOURCES, check_privacy
+from package_scripts import DOC_FILES, POWERSHELL, SOURCES, check_privacy
 
 TAG = "v" + VERSION
 TOOLS = ROOT / "tools"
@@ -149,7 +149,7 @@ def verify_cmd(path, mode="--verify", accept=True):
 
 def sources(folder, edition):
     if edition == "APP":
-        inputs = [(f, "app/" + f) for f in portable.APP_FILES] + [("README.md", "README.md")]
+        inputs = [(f, "app/" + f) for f in portable.APP_FILES] + [(name, name) for name in DOC_FILES]
     else:
         inputs = [(src, Path(src).name) for src in SOURCES[POWERSHELL] if not src.endswith(".cmd")]
     for src, name in inputs:

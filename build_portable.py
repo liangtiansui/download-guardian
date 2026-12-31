@@ -14,6 +14,7 @@ import tempfile
 import zipfile
 
 from build_windows import ROOT, DIST, make_zip
+from package_scripts import DOC_FILES
 
 NAME = "DownloadGuardian-App"
 ZIP_NAME = NAME + "-win64.zip"
@@ -55,7 +56,11 @@ TCL_DATA = {"", ".tcl", ".terms", ".msg", ".enc", ".gif", ".eps", ".png", ".xbm"
 # Exact CPython 3.12.10 x64 tree from the verified v0.1.0 release, including
 # the stdlib archive and Tcl/Tk scripts. Review upstream changes before repinning.
 RUNTIME_SHA256 = "a5dc9d27d8baf601804502c631ad05f8d73bfccb2f037f7bc3b1b8136dff9412"
-APP_SOURCES = {**{f"app/{n}": n for n in APP_FILES}, "Start.cmd": "Start.cmd", "README.md": "README.md"}
+APP_SOURCES = {
+    **{f"app/{n}": n for n in APP_FILES},
+    "Start.cmd": "Start.cmd",
+    **{n: n for n in DOC_FILES},
+}
 PE_NAMES = {n for n in BASE_FILES if n.endswith((".dll", ".exe"))} | {f"DLLs/{n}" for n in EXTENSIONS}
 
 
@@ -246,7 +251,7 @@ def main():
         (folder / "app").mkdir(parents=True)
         for name in APP_FILES:
             shutil.copyfile(ROOT / name, folder / "app" / name)
-        for name in ("Start.cmd", "README.md"):
+        for name in ("Start.cmd", *DOC_FILES):
             shutil.copyfile(ROOT / name, folder / name)
         copy_runtime(base, folder / "runtime")
         files = validate(folder)

@@ -14,6 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 PYTHON = "DownloadGuardian-Python"
 POWERSHELL = "DownloadGuardian-PowerShell"
+DOC_FILES = ("README.md", "README.en.md", "BUILDING.md", "BUILDING.en.md")
 SOURCES = {
     PYTHON: (
         "steam_guard.pyw",
@@ -25,14 +26,14 @@ SOURCES = {
         "tray.py",
         "guard.ico",
         "Start.cmd",
-        "README.md",
+        *DOC_FILES,
     ),
     POWERSHELL: (
         "powershell/Engine.ps1",
         "powershell/Guardian.ps1",
         "powershell/Start.cmd",
         "guard.ico",
-        "README.md",
+        *DOC_FILES,
     ),
 }
 

@@ -14,7 +14,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 import watcher
-from display import describe, progress_text
+from display import activity_text, describe, progress_text
 from file_locks import LockCapture
 from guardian import (
     DATA,
@@ -130,6 +130,7 @@ class Panel:
         bg, fg, active = {
             "link": (parent["bg"], BLUE, "#E2ECFB"),
             "head": ("#243D54", "#E6F0FF", "#335069"),
+            "language": ("#174950", CYAN, "#235D60"),
             "primary": (BLUE, "white", "#1149AF"),
             "sub": ("#DFE8F5", INK, "#CFDDF0"),
             "cancel": ("#FFE8CD", "#844500", "#FBD69E"),
@@ -166,8 +167,11 @@ class Panel:
         icon.create_line(*[p(i) for i in (17, 9, 17, 23, 10, 16, 17, 23, 24, 16)], fill=NAVY, width=p(3))
         self.label(brand, NAME, 21, "white", True).pack(side="left")
         self.button(brand, t("设置", "Settings"), self.settings, "head").pack(side="right")
+        self.language = self.button(brand, t("English", "中文"), self.toggle_language, "language")
+        self.language.config(padx=p(10), disabledforeground=MUTED)
+        self.language.pack(side="right", padx=(p(4), p(8)))
         self.status = self.label(brand, "", 13, CYAN, True)
-        self.status.pack(side="right", padx=p(14))
+        self.status.pack(side="right", padx=p(10))
         box = self.row(self.root, 20, 15, CARD)
         a = self.row(box, 18, 14)
         self.game = self.label(a, "Steam", 20, INK, True)
@@ -244,6 +248,40 @@ class Panel:
         top.bind("<Escape>", lambda _: top.destroy())
         top.grab_set()
         return top
+
+    def apply_options(self, new, parent, startup=None):
+        """Changing only the display language must not invalidate a live Steam check."""
+        if not self.testing:
+            changed_startup = False
+            try:
+                if startup is not None and startup != (startup_value() == startup_command()):
+                    set_startup(startup)
+                    changed_startup = True
+                new.save()
+            except OSError as exc:
+                if changed_startup:
+                    try:
+                        set_startup(not startup)
+                    except OSError as rollback:
+                        messagebox.showerror(NAME, f"{exc}\n{rollback}", parent=parent)
+                        return
+                messagebox.showerror(NAME, str(exc), parent=parent)
+                return
+        monitoring_changed = replace(new, english=self.opts.english) != self.opts
+        self.opts = new
+        self.tray.english = new.english
+        if monitoring_changed:
+            self.sync()
+            self.next_check = 0
+        if parent is not self.root:
+            parent.destroy()
+        self.build()
+        self.refresh()
+
+    def toggle_language(self):
+        if self.quitting or self.finish.deadline is not None or self.root.grab_current() is not None:
+            return
+        self.apply_options(replace(self.opts, english=not self.opts.english), self.root)
 
     def settings(self):
         if self.finish.deadline is not None:
@@ -323,26 +361,8 @@ class Panel:
         buttons = self.row(win, 22, 14)
 
         def apply():
-            if self.testing:
-                win.destroy()
-                return
             new = replace(self.opts, **{k: v.get() for k, v in choices.items() if k != "startup"})
-            was = startup_value() == startup_command()
-            try:
-                if was != choices["startup"].get():
-                    set_startup(not was)
-                new.save()
-            except OSError as exc:
-                if was != choices["startup"].get() and (startup_value() == startup_command()) != was:
-                    set_startup(was)
-                messagebox.showerror(NAME, str(exc), parent=win)
-                return
-            self.opts = new
-            self.sync()
-            self.next_check = 0
-            win.destroy()
-            self.build()
-            self.refresh()
+            self.apply_options(new, win, choices["startup"].get())
 
         self.button(buttons, t("保存设置", "Save"), apply, "primary").pack(side="right")
         self.button(buttons, t("取消", "Cancel"), win.destroy).pack(side="right", padx=p(8))
@@ -533,6 +553,7 @@ class Panel:
         stamp = time.strftime("%H:%M:%S", time.localtime(self.last_check)) if self.last_check else "—"
         self.clock.config(text=t("上次检查   ", "Checked   ") + stamp)
         self.power_text.config(text=power, fg=color)
+        self.language.config(state="normal" if self.finish.deadline is None else "disabled")
         if self.finish.deadline is None:
             self.action_btn.config(
                 text=t("完成后 · ", "After · ") + self.action_text(self.finish.action),
@@ -564,13 +585,7 @@ class Panel:
             for labels, line in zip(self.rows, reversed(lines[-3:])):
                 stamp, body = labels
                 stamp.config(text=line[11:19])
-                text = line[21:]
-                if self.opts.english:
-                    from display import STATES
-
-                    event = text.split(" · ")[-1]
-                    if event in STATES:
-                        text = text[: -len(event)] + STATES[event][0]
+                text = activity_text(line[21:], self.opts.english)
                 body.config(text=self.clip(text, 441, body))
         except OSError:
             pass
@@ -763,8 +778,9 @@ def self_test():
     game = Game(1, "Sample", 0, Path("."), 0, 0, 5 * 2**30, 10 * 2**30, 0)
     try:
         for english in [True, False]:
-            panel.opts.english = english
-            panel.build()
+            panel.language.invoke()
+            if panel.opts.english != english or panel.tray.english != english:
+                raise RuntimeError("Language switch failed")
             panel.report = Report("正在下载", "上次保存的进度。", game, speed_mbps=80)
             panel.refresh()
             root.update_idletasks()
